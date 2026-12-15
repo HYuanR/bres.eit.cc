@@ -19,11 +19,13 @@ site.json                     # 资源站元数据与接口路径（book-resourc
 resources.json                # 全站配置
 api/books.json                # 书籍摘要目录
 api/books/<bookId>.json       # 书籍清单
+api/books/<bookId>/source.json # 单书章节正文打包（供书站构建时一次拉取）
 api/search-index.json         # 全文搜索索引（深度搜索）
 api/search-index-lite.json    # 轻量搜索索引（模糊/精确搜索）
 downloads/<bookId>.txt        # 全书 TXT
-content/books/<bookId>/*.md   # 章节正文（构建时获取）
+content/books/<bookId>/*.md   # 章节正文（逐章可访问）
 assets/images/books/*.svg     # 封面
+site.json                     # 资源站元数据（book-resource-site/v1 契约）
 index.html                    # 资源站落地页
 ```
 

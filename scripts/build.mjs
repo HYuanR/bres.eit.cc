@@ -100,10 +100,12 @@ async function main() {
     if (!Array.isArray(book.chapters) || !book.chapters.length) throw new Error(`no chapters for ${book.id}`)
 
     const sections = [`《${book.title}》`, `作者：${book.author}`, '']
+    const sourceBundle = { id: book.id, content: {} }
     for (const chapter of book.chapters) {
       const chapterFile = path.join(contentRoot, book.id, `${chapter.slug}.md`)
       if (!fs.existsSync(chapterFile)) throw new Error(`missing chapter file: ${book.id}/${chapter.slug}.md`)
       const source = fs.readFileSync(chapterFile, 'utf8')
+      sourceBundle.content[chapter.slug] = source
       const heading = chapter.label ? `${chapter.label} ${chapter.title}` : chapter.title
       sections.push(`\n\n========================================\n${heading}\n========================================\n\n${source.trim()}`)
 
@@ -126,6 +128,12 @@ async function main() {
       fullIndex.push({ ...base, content: markdownToText(source), comments: [] })
       liteIndex.push(base)
     }
+    ensureDir(path.join(dist, 'api', 'books', book.id))
+    fs.writeFileSync(
+      path.join(dist, 'api', 'books', book.id, 'source.json'),
+      JSON.stringify(sourceBundle),
+      'utf8',
+    )
     ensureDir(path.join(dist, 'downloads'))
     fs.writeFileSync(path.join(dist, 'downloads', `${book.id}.txt`), sections.join('\n'), 'utf8')
   }
@@ -166,6 +174,7 @@ async function main() {
     searchIndexUrl: '/api/search-index.json',
     coversBase: '/assets/images/books',
     contentBase: '/content/books',
+    sourceBundleBase: '/api/books',
     downloadsBase: '/downloads',
     bookCount: books.length,
     chapterCount,
