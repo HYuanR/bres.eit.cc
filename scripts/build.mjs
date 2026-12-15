@@ -1,0 +1,234 @@
+#!/usr/bin/env node
+/**
+ * Build the static resource site output into ./dist.
+ *
+ * Source layout (tracked in git):
+ *   api/books/<bookId>.json       书籍清单（章节元数据）
+ *   content/books/<bookId>/*.md   章节正文
+ *   assets/images/books/*.svg     封面
+ *   resources.json                书站全站配置
+ *
+ * Generated into dist/ and served by GitHub Pages:
+ *   api/books.json                全部书籍摘要目录
+ *   api/books/<bookId>.json       书籍清单
+ *   api/search-index.json         全文搜索索引（深度搜索）
+ *   api/search-index-lite.json    轻量搜索索引（模糊/精确搜索）
+ *   downloads/<bookId>.txt        全书 TXT
+ *   site.json                     资源站元数据（多资源站发现契约）
+ *   index.html                    资源站首页
+ */
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+const dist = path.join(root, 'dist')
+const manifestsDir = path.join(root, 'api', 'books')
+const contentRoot = path.join(root, 'content', 'books')
+
+function readJson(file) {
+  return JSON.parse(fs.readFileSync(file, 'utf8'))
+}
+
+function ensureDir(dir) {
+  fs.mkdirSync(dir, { recursive: true })
+}
+
+function copyFileToDist(rel) {
+  const src = path.join(root, rel)
+  if (!fs.existsSync(src)) return
+  const dest = path.join(dist, rel)
+  ensureDir(path.dirname(dest))
+  fs.copyFileSync(src, dest)
+}
+
+function copyDirToDist(rel) {
+  const src = path.join(root, rel)
+  if (!fs.existsSync(src)) return
+  fs.cpSync(src, path.join(dist, rel), { recursive: true })
+}
+
+function markdownToText(markdown) {
+  return markdown
+    .replace(/```[\s\S]*?```/g, (block) => block.replace(/```[^\n]*\n?/g, ''))
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/^>\s?/gm, '')
+    .replace(/[*_`~]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+function escapeHtml(value) {
+  return String(value).replace(/[&<>"']/g, (ch) => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;',
+  }[ch] || ch))
+}
+
+async function main() {
+  fs.rmSync(dist, { recursive: true, force: true })
+  ensureDir(dist)
+  ensureDir(path.join(dist, 'api', 'books'))
+  ensureDir(path.join(dist, 'downloads'))
+
+  for (const file of ['CNAME', '.nojekyll', 'resources.json']) copyFileToDist(file)
+  copyDirToDist('assets')
+  copyDirToDist('content')
+  copyDirToDist(path.join('api', 'books'))
+
+  const resources = readJson(path.join(root, 'resources.json'))
+  const manifestFiles = fs.readdirSync(manifestsDir).filter((f) => f.endsWith('.json') && f !== 'books.json').sort()
+  const books = manifestFiles
+    .map((file) => readJson(path.join(manifestsDir, file)))
+    .sort((a, b) => (a.order ?? 9999) - (b.order ?? 9999) || a.title.localeCompare(b.title, 'zh-CN'))
+
+  const fullIndex = []
+  const liteIndex = []
+  const seenIds = new Set()
+
+  for (const book of books) {
+    if (!book.id || seenIds.has(book.id)) throw new Error(`invalid or duplicate book id: ${book.id}`)
+    seenIds.add(book.id)
+    if (!book.cover) book.cover = `/assets/images/books/${book.id}.svg`
+    const coverPath = path.join(root, book.cover.replace(/^\//, ''))
+    if (!fs.existsSync(coverPath)) throw new Error(`missing cover for ${book.id}: ${book.cover}`)
+    if (!Array.isArray(book.chapters) || !book.chapters.length) throw new Error(`no chapters for ${book.id}`)
+
+    const sections = [`《${book.title}》`, `作者：${book.author}`, '']
+    for (const chapter of book.chapters) {
+      const chapterFile = path.join(contentRoot, book.id, `${chapter.slug}.md`)
+      if (!fs.existsSync(chapterFile)) throw new Error(`missing chapter file: ${book.id}/${chapter.slug}.md`)
+      const source = fs.readFileSync(chapterFile, 'utf8')
+      const heading = chapter.label ? `${chapter.label} ${chapter.title}` : chapter.title
+      sections.push(`\n\n========================================\n${heading}\n========================================\n\n${source.trim()}`)
+
+      const base = {
+        bookId: book.id,
+        bookTitle: book.title,
+        author: book.author,
+        category: book.category ?? '未分类',
+        tags: book.tags ?? [],
+        year: book.year ?? '',
+        rating: book.rating ?? null,
+        language: book.language ?? 'zh-CN',
+        slug: chapter.slug,
+        title: chapter.title,
+        label: chapter.label ?? '',
+        part: chapter.part ?? '',
+        description: chapter.description ?? '',
+        highlights: book.highlights ?? [],
+      }
+      fullIndex.push({ ...base, content: markdownToText(source), comments: [] })
+      liteIndex.push(base)
+    }
+    ensureDir(path.join(dist, 'downloads'))
+    fs.writeFileSync(path.join(dist, 'downloads', `${book.id}.txt`), sections.join('\n'), 'utf8')
+  }
+
+  const summaries = books.map((book) => ({
+    id: book.id,
+    title: book.title,
+    author: book.author,
+    description: book.description,
+    cover: book.cover,
+    tags: book.tags ?? [],
+    category: book.category ?? '未分类',
+    year: book.year ?? '',
+    rating: book.rating ?? null,
+    language: book.language ?? 'zh-CN',
+    updatedAt: book.updatedAt,
+    chapterCount: book.chapters.length,
+  }))
+
+  fs.writeFileSync(path.join(dist, 'api', 'books.json'), JSON.stringify(summaries), 'utf8')
+  fs.writeFileSync(path.join(dist, 'api', 'search-index.json'), JSON.stringify(fullIndex), 'utf8')
+  fs.writeFileSync(path.join(dist, 'api', 'search-index-lite.json'), JSON.stringify(liteIndex), 'utf8')
+
+  const siteId = process.env.RESOURCE_SITE_ID || 'bres'
+  const baseUrl = (process.env.RESOURCE_SITE_URL || 'https://bres.eit.cc').replace(/\/+$/, '')
+  const chapterCount = books.reduce((sum, book) => sum + book.chapters.length, 0)
+  const siteMeta = {
+    schemaVersion: 1,
+    contract: 'book-resource-site/v1',
+    id: siteId,
+    name: 'bres.eit.cc 资源站',
+    baseUrl,
+    bookSite: resources.site?.url || 'https://book.eit.cc',
+    description: 'book.eit.cc 的静态资源与书籍数据资源站',
+    resourcesUrl: '/resources.json',
+    catalogUrl: '/api/books.json',
+    searchLiteUrl: '/api/search-index-lite.json',
+    searchIndexUrl: '/api/search-index.json',
+    coversBase: '/assets/images/books',
+    contentBase: '/content/books',
+    downloadsBase: '/downloads',
+    bookCount: books.length,
+    chapterCount,
+    updatedAt: resources.site?.updatedAt || new Date().toISOString().slice(0, 10),
+    generatedAt: new Date().toISOString(),
+  }
+  fs.writeFileSync(path.join(dist, 'site.json'), JSON.stringify(siteMeta, null, 2) + '\n', 'utf8')
+
+  const bookLinks = books
+    .map((book) => `        <li><a href="${escapeHtml(siteMeta.bookSite.replace(/\/$/, ''))}/books/${encodeURIComponent(book.id)}/">${escapeHtml(book.title)}</a><span>${escapeHtml(book.author)} · ${book.chapters.length} 章</span></li>`)
+    .join('\n')
+  const html = `<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>bres.eit.cc 资源站</title>
+  <style>
+    :root { color-scheme: light dark; --bg: #fbfaf6; --fg: #23211b; --muted: #6f695f; --border: #ddd6c8; --accent: #2f5d50; }
+    @media (prefers-color-scheme: dark) { :root { --bg: #0f1211; --fg: #e9e5db; --muted: #a09b90; --border: #2c3430; --accent: #84b8a6; } }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--fg); font-family: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; line-height: 1.7; }
+    main { max-width: 56rem; margin: 0 auto; padding: 3rem 1.25rem; }
+    h1 { font-size: 1.8rem; margin: 0 0 .4rem; }
+    .muted { color: var(--muted); }
+    .links { display: flex; flex-wrap: wrap; gap: .75rem; margin: 1.5rem 0 2rem; }
+    .links a { color: var(--accent); border: 1px solid var(--border); padding: .45rem .8rem; border-radius: 8px; text-decoration: none; }
+    ul { list-style: none; padding: 0; display: grid; gap: .5rem; grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr)); }
+    li { border: 1px solid var(--border); border-radius: 8px; padding: .65rem .8rem; }
+    li a { font-weight: 600; color: var(--fg); text-decoration: none; }
+    li span { display: block; margin-top: .2rem; color: var(--muted); font-size: .85rem; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>bres.eit.cc 资源站</h1>
+    <p class="muted">book.eit.cc 的静态资源与书籍数据资源库 · 共 ${books.length} 部 / ${chapterCount} 章 · 更新于 ${escapeHtml(siteMeta.updatedAt)}</p>
+    <div class="links">
+      <a href="${escapeHtml(siteMeta.bookSite)}">前往书站 book.eit.cc</a>
+      <a href="/site.json">site.json</a>
+      <a href="/api/books.json">api/books.json</a>
+      <a href="/resources.json">resources.json</a>
+      <a href="/api/search-index-lite.json">搜索索引</a>
+    </div>
+    <ul>
+${bookLinks}
+    </ul>
+  </main>
+</body>
+</html>
+`
+  fs.writeFileSync(path.join(dist, 'index.html'), html, 'utf8')
+  fs.writeFileSync(path.join(dist, '404.html'), html.replace('<meta name="robots" content="noindex">', '<meta name="robots" content="noindex">\n  <base href="/">'), 'utf8')
+
+  const fullSize = fs.statSync(path.join(dist, 'api', 'search-index.json')).size
+  const liteSize = fs.statSync(path.join(dist, 'api', 'search-index-lite.json')).size
+  console.log(`[bres build] ${books.length} books, ${chapterCount} chapters`)
+  console.log(`[bres build] search-index ${(fullSize / 1048576).toFixed(2)} MB, lite ${(liteSize / 1048576).toFixed(2)} MB`)
+  console.log(`[bres build] dist ready: ${dist}`)
+}
+
+main().catch((error) => {
+  console.error(error)
+  process.exit(1)
+})
