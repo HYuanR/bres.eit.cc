@@ -4,8 +4,8 @@
  *
  * Source layout (tracked in git):
  *   api/books/<bookId>.json       书籍清单（章节元数据）
- *   content/books/<bookId>/*.md   章节正文
- *   assets/images/books/*.svg     封面
+ *   content/books/<bookId>/*.md   章节正文（图片放在章节同目录或 images/ 下）
+ *   assets/images/books/*.webp    封面（统一 WebP）
  *   resources.json                书站全站配置
  *
  * Generated into dist/ and served by GitHub Pages:
@@ -20,6 +20,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import sharp from 'sharp'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const dist = path.join(root, 'dist')
@@ -42,10 +43,91 @@ function copyFileToDist(rel) {
   fs.copyFileSync(src, dest)
 }
 
-function copyDirToDist(rel) {
-  const src = path.join(root, rel)
-  if (!fs.existsSync(src)) return
-  fs.cpSync(src, path.join(dist, rel), { recursive: true })
+const imageExt = /\.(png|jpe?g|gif|bmp|tiff?|avif|svg)$/i
+
+function walkFiles(dir, out = []) {
+  if (!fs.existsSync(dir)) return out
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name)
+    if (entry.isDirectory()) walkFiles(full, out)
+    else out.push(full)
+  }
+  return out
+}
+
+// 将 assets/ 与 content/books/ 下所有图片输出为 WebP；非 WebP 图片在构建期自动转换
+async function prepareMediaIntoDist() {
+  const mapping = []
+  for (const relRoot of ['assets', 'content/books']) {
+    const baseDir = path.join(root, relRoot)
+    for (const file of walkFiles(baseDir)) {
+      const rel = path.relative(root, file).split(path.sep).join('/')
+      const ext = path.extname(file).toLowerCase()
+      const isMarkdown = rel.startsWith('content/books/') && ext === '.md'
+      if (isMarkdown) continue
+      let destRel = rel
+      if (imageExt.test(ext)) {
+        destRel = rel.replace(imageExt, '.webp')
+        const dest = path.join(dist, destRel)
+        ensureDir(path.dirname(dest))
+        if (ext === '.webp') {
+          fs.copyFileSync(file, dest)
+        } else {
+          let pipeline
+          if (ext === '.svg') {
+            pipeline = sharp(fs.readFileSync(file), { density: 144 })
+            if (rel.startsWith('assets/images/books/')) {
+              pipeline = pipeline.resize(600, 800, { fit: 'cover', position: 'centre' })
+            }
+          } else if (ext === '.gif') {
+            pipeline = sharp(file, { animated: true }).rotate()
+          } else {
+            pipeline = sharp(file).rotate()
+          }
+          await pipeline.webp({ quality: 86, effort: 5 }).toFile(dest)
+          mapping.push({ from: rel, to: destRel })
+        }
+      } else {
+        const dest = path.join(dist, destRel)
+        ensureDir(path.dirname(dest))
+        fs.copyFileSync(file, dest)
+      }
+    }
+  }
+  return mapping
+}
+
+function createImageRefRewriter(mapping) {
+  const absoluteLookup = new Map()
+  const bookLookup = new Map()
+  for (const { from, to } of mapping) {
+    absoluteLookup.set(`/${from}`, `/${to}`)
+    const match = /^content\/books\/([^/]+)\/(.+)$/.exec(from)
+    if (!match) continue
+    const [, bookId, relFrom] = match
+    const relTo = to.slice(`content/books/${bookId}/`.length)
+    if (!bookLookup.has(bookId)) bookLookup.set(bookId, new Map())
+    const map = bookLookup.get(bookId)
+    map.set(relFrom, relTo)
+    map.set(`./${relFrom}`, relTo)
+  }
+  return (markdown, bookId) => {
+    const relMap = bookLookup.get(bookId)
+    const resolveRef = (ref) => {
+      if (!ref || /^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i.test(ref)) return ref
+      const [rawPath, suffix = ''] = ref.split(/([?#].*)$/)
+      const abs = absoluteLookup.get(rawPath)
+      if (abs) return abs + suffix
+      if (!relMap) return ref
+      if (relMap.has(rawPath)) return relMap.get(rawPath) + suffix
+      const normalized = rawPath.replace(/^\.\//, '')
+      if (relMap.has(normalized)) return relMap.get(normalized) + suffix
+      return ref
+    }
+    return markdown
+      .replace(/(!\[[^\]]*\]\()([^)\s]+)(\))/g, (m, a, ref, b) => `${a}${resolveRef(ref)}${b}`)
+      .replace(/(<img\b[^>]*\bsrc=["'])([^"']+)(["'][^>]*>)/gi, (m, a, ref, b) => `${a}${resolveRef(ref)}${b}`)
+  }
 }
 
 function markdownToText(markdown) {
@@ -77,9 +159,8 @@ async function main() {
   ensureDir(path.join(dist, 'downloads'))
 
   for (const file of ['CNAME', '.nojekyll', 'resources.json']) copyFileToDist(file)
-  copyDirToDist('assets')
-  copyDirToDist('content')
-  copyDirToDist(path.join('api', 'books'))
+  const imageMapping = await prepareMediaIntoDist()
+  const rewriteImageRefs = createImageRefRewriter(imageMapping)
 
   const resources = readJson(path.join(root, 'resources.json'))
   const manifestFiles = fs.readdirSync(manifestsDir).filter((f) => f.endsWith('.json') && f !== 'books.json').sort()
@@ -94,17 +175,24 @@ async function main() {
   for (const book of books) {
     if (!book.id || seenIds.has(book.id)) throw new Error(`invalid or duplicate book id: ${book.id}`)
     seenIds.add(book.id)
-    if (!book.cover) book.cover = `/assets/images/books/${book.id}.svg`
+    if (!book.cover) book.cover = `/assets/images/books/${book.id}.webp`
+    book.cover = book.cover.replace(imageExt, '.webp')
     const coverPath = path.join(root, book.cover.replace(/^\//, ''))
     if (!fs.existsSync(coverPath)) throw new Error(`missing cover for ${book.id}: ${book.cover}`)
     if (!Array.isArray(book.chapters) || !book.chapters.length) throw new Error(`no chapters for ${book.id}`)
+    ensureDir(path.join(dist, 'api', 'books'))
+    fs.writeFileSync(path.join(dist, 'api', 'books', `${book.id}.json`), JSON.stringify(book, null, 2) + '\n', 'utf8')
 
     const sections = [`《${book.title}》`, `作者：${book.author}`, '']
     const sourceBundle = { id: book.id, content: {} }
     for (const chapter of book.chapters) {
       const chapterFile = path.join(contentRoot, book.id, `${chapter.slug}.md`)
       if (!fs.existsSync(chapterFile)) throw new Error(`missing chapter file: ${book.id}/${chapter.slug}.md`)
-      const source = fs.readFileSync(chapterFile, 'utf8')
+      const rawSource = fs.readFileSync(chapterFile, 'utf8')
+      const source = rewriteImageRefs(rawSource, book.id)
+      const distChapter = path.join(dist, 'content', 'books', book.id, `${chapter.slug}.md`)
+      ensureDir(path.dirname(distChapter))
+      fs.writeFileSync(distChapter, source, 'utf8')
       sourceBundle.content[chapter.slug] = source
       const heading = chapter.label ? `${chapter.label} ${chapter.title}` : chapter.title
       sections.push(`\n\n========================================\n${heading}\n========================================\n\n${source.trim()}`)
