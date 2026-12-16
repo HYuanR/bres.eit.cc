@@ -152,6 +152,34 @@ function escapeHtml(value) {
   }[ch] || ch))
 }
 
+// 将搜索索引切分为多个可并行请求的 JSON 分片，供书站 Web Worker 线程池检索
+function writeSearchShards(entries, folder, targetBytes) {
+  const dir = path.join(dist, 'api', 'search', folder)
+  ensureDir(dir)
+  const shards = []
+  let current = []
+  let currentBytes = 0
+  const flush = () => {
+    if (!current.length) return
+    const num = String(shards.length).padStart(3, '0')
+    const rel = `api/search/${folder}/${num}.json`
+    const data = JSON.stringify(current)
+    fs.writeFileSync(path.join(dist, rel), data, 'utf8')
+    shards.push({ id: `${folder}-${num}`, url: `/${rel}`, count: current.length, bytes: Buffer.byteLength(data) })
+    current = []
+    currentBytes = 0
+  }
+  for (const entry of entries) {
+    const entryBytes = Buffer.byteLength(JSON.stringify(entry))
+    if (current.length && currentBytes + entryBytes > targetBytes) flush()
+    current.push(entry)
+    currentBytes += entryBytes
+  }
+  flush()
+  const totalBytes = shards.reduce((sum, shard) => sum + shard.bytes, 0)
+  return { count: entries.length, bytes: totalBytes, shards }
+}
+
 async function main() {
   fs.rmSync(dist, { recursive: true, force: true })
   ensureDir(dist)
@@ -244,6 +272,13 @@ async function main() {
   fs.writeFileSync(path.join(dist, 'api', 'books.json'), JSON.stringify(summaries), 'utf8')
   fs.writeFileSync(path.join(dist, 'api', 'search-index.json'), JSON.stringify(fullIndex), 'utf8')
   fs.writeFileSync(path.join(dist, 'api', 'search-index-lite.json'), JSON.stringify(liteIndex), 'utf8')
+  const searchManifest = {
+    schemaVersion: 1,
+    generatedAt: new Date().toISOString(),
+    lite: writeSearchShards(liteIndex, 'lite', 300 * 1024),
+    full: writeSearchShards(fullIndex, 'full', 1200 * 1024),
+  }
+  fs.writeFileSync(path.join(dist, 'api', 'search-manifest.json'), JSON.stringify(searchManifest), 'utf8')
 
   const siteId = process.env.RESOURCE_SITE_ID || 'bres'
   const baseUrl = (process.env.RESOURCE_SITE_URL || 'https://bres.eit.cc').replace(/\/+$/, '')
@@ -260,6 +295,7 @@ async function main() {
     catalogUrl: '/api/books.json',
     searchLiteUrl: '/api/search-index-lite.json',
     searchIndexUrl: '/api/search-index.json',
+    searchManifestUrl: '/api/search-manifest.json',
     coversBase: '/assets/images/books',
     contentBase: '/content/books',
     sourceBundleBase: '/api/books',
@@ -322,6 +358,7 @@ ${bookLinks}
   const liteSize = fs.statSync(path.join(dist, 'api', 'search-index-lite.json')).size
   console.log(`[bres build] ${books.length} books, ${chapterCount} chapters`)
   console.log(`[bres build] search-index ${(fullSize / 1048576).toFixed(2)} MB, lite ${(liteSize / 1048576).toFixed(2)} MB`)
+  console.log(`[bres build] search shards: full=${searchManifest.full.shards.length}, lite=${searchManifest.lite.shards.length}`)
   console.log(`[bres build] dist ready: ${dist}`)
 }
 

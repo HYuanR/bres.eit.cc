@@ -29,7 +29,10 @@ api/books.json                # 书籍摘要目录
 api/books/<bookId>.json       # 书籍清单
 api/books/<bookId>/source.json # 单书章节正文打包（供书站按需同步）
 api/search-index.json         # 全文搜索索引（深度搜索）
-api/search-index-lite.json    # 轻量搜索索引（模糊/精确搜索）
+api/search-index-lite.json    # 轻量搜索索引（单个完整文件，兼容旧客户端）
+api/search-manifest.json      # 分片索引清单（lite 17 片 / full 62 片，供书站 Worker 并行检索）
+api/search/lite/*.json        # 轻量索引分片
+api/search/full/*.json        # 全文索引分片
 downloads/<bookId>.txt        # 全书 TXT
 content/books/<bookId>/*.md   # 章节正文（逐章可访问）
 content/books/<bookId>/images/*.webp # 章节插图
