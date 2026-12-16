@@ -276,7 +276,7 @@ async function main() {
     schemaVersion: 1,
     generatedAt: new Date().toISOString(),
     lite: writeSearchShards(liteIndex, 'lite', 300 * 1024),
-    full: writeSearchShards(fullIndex, 'full', 1200 * 1024),
+    full: writeSearchShards(fullIndex, 'full', 400 * 1024),
   }
   fs.writeFileSync(path.join(dist, 'api', 'search-manifest.json'), JSON.stringify(searchManifest), 'utf8')
 
