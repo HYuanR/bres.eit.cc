@@ -14,8 +14,8 @@
     "dark": "#0f1211"
   },
   "assets": {
-    "version": "2026-12-16-14",
-    "favicon": "/assets/images/favicon.svg",
+    "version": "2026-12-16-15",
+    "favicon": "/assets/images/favicon.webp",
     "stylesheets": [
       "/assets/css/style.css"
     ],
