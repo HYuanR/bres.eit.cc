@@ -20,6 +20,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { createHash } from 'node:crypto'
 import sharp from 'sharp'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -270,10 +271,18 @@ async function main() {
   }))
 
   fs.writeFileSync(path.join(dist, 'api', 'books.json'), JSON.stringify(summaries), 'utf8')
-  fs.writeFileSync(path.join(dist, 'api', 'search-index.json'), JSON.stringify(fullIndex), 'utf8')
-  fs.writeFileSync(path.join(dist, 'api', 'search-index-lite.json'), JSON.stringify(liteIndex), 'utf8')
+  const fullIndexJson = JSON.stringify(fullIndex)
+  const liteIndexJson = JSON.stringify(liteIndex)
+  fs.writeFileSync(path.join(dist, 'api', 'search-index.json'), fullIndexJson, 'utf8')
+  fs.writeFileSync(path.join(dist, 'api', 'search-index-lite.json'), liteIndexJson, 'utf8')
+  const searchVersion = createHash('sha256')
+    .update(fullIndexJson)
+    .update(liteIndexJson)
+    .digest('hex')
+    .slice(0, 12)
   const searchManifest = {
     schemaVersion: 1,
+    version: searchVersion,
     generatedAt: new Date().toISOString(),
     lite: writeSearchShards(liteIndex, 'lite', 300 * 1024),
     full: writeSearchShards(fullIndex, 'full', 400 * 1024),
