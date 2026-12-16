@@ -29,6 +29,7 @@ site.json                     # 资源站元数据与接口路径（book-resourc
 resources.json                # 全站配置
 api/books.json                # 书籍摘要目录
 api/books/<bookId>.json       # 书籍清单
+api/library.json              # 全部书籍清单打包（书站构建时一次请求同步元数据）
 api/search-manifest.json      # 分片索引清单（含内容哈希版本号 version；当前 lite 35 片 / full 640 片）
 api/search/lite/*.json        # 轻量索引分片（模糊/精确搜索）
 api/search/full/*.json        # 全文索引分片（深度搜索，完整未压缩正文）

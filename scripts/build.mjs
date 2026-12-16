@@ -199,6 +199,7 @@ async function main() {
 
   const fullIndex = []
   const liteIndex = []
+  const libraryBundle = []
   const seenIds = new Set()
 
   for (const book of books) {
@@ -211,6 +212,7 @@ async function main() {
     if (!Array.isArray(book.chapters) || !book.chapters.length) throw new Error(`no chapters for ${book.id}`)
     ensureDir(path.join(dist, 'api', 'books'))
     fs.writeFileSync(path.join(dist, 'api', 'books', `${book.id}.json`), JSON.stringify(book, null, 2) + '\n', 'utf8')
+    libraryBundle.push(book)
 
     const sections = [`《${book.title}》`, `作者：${book.author}`, '']
     for (const chapter of book.chapters) {
@@ -263,6 +265,8 @@ async function main() {
   }))
 
   fs.writeFileSync(path.join(dist, 'api', 'books.json'), JSON.stringify(summaries), 'utf8')
+  // 全部书籍清单打包，供书站构建时一次请求同步全部元数据（避免海量单文件请求触发限流）
+  fs.writeFileSync(path.join(dist, 'api', 'library.json'), JSON.stringify(libraryBundle), 'utf8')
   const fullIndexJson = JSON.stringify(fullIndex)
   const liteIndexJson = JSON.stringify(liteIndex)
   // 只输出分片索引与清单，不再重复输出完整单体索引文件（节省大量仓库与 Pages 空间）
@@ -293,6 +297,7 @@ async function main() {
     description: 'book.eit.cc 的静态资源与书籍数据资源站',
     resourcesUrl: '/resources.json',
     catalogUrl: '/api/books.json',
+    libraryUrl: '/api/library.json',
     searchLiteUrl: '/api/search-index-lite.json',
     searchIndexUrl: '/api/search-index.json',
     searchManifestUrl: '/api/search-manifest.json',
