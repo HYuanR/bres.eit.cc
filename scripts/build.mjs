@@ -213,7 +213,6 @@ async function main() {
     fs.writeFileSync(path.join(dist, 'api', 'books', `${book.id}.json`), JSON.stringify(book, null, 2) + '\n', 'utf8')
 
     const sections = [`《${book.title}》`, `作者：${book.author}`, '']
-    const sourceBundle = { id: book.id, content: {} }
     for (const chapter of book.chapters) {
       const chapterFile = path.join(contentRoot, book.id, `${chapter.slug}.md`)
       if (!fs.existsSync(chapterFile)) throw new Error(`missing chapter file: ${book.id}/${chapter.slug}.md`)
@@ -222,7 +221,6 @@ async function main() {
       const distChapter = path.join(dist, 'content', 'books', book.id, `${chapter.slug}.md`)
       ensureDir(path.dirname(distChapter))
       fs.writeFileSync(distChapter, source, 'utf8')
-      sourceBundle.content[chapter.slug] = source
       const heading = chapter.label ? `${chapter.label} ${chapter.title}` : chapter.title
       sections.push(`\n\n========================================\n${heading}\n========================================\n\n${source.trim()}`)
 
@@ -245,12 +243,6 @@ async function main() {
       fullIndex.push({ ...base, content: markdownToText(source), comments: [] })
       liteIndex.push(base)
     }
-    ensureDir(path.join(dist, 'api', 'books', book.id))
-    fs.writeFileSync(
-      path.join(dist, 'api', 'books', book.id, 'source.json'),
-      JSON.stringify(sourceBundle),
-      'utf8',
-    )
     ensureDir(path.join(dist, 'downloads'))
     fs.writeFileSync(path.join(dist, 'downloads', `${book.id}.txt`), sections.join('\n'), 'utf8')
   }
@@ -273,8 +265,7 @@ async function main() {
   fs.writeFileSync(path.join(dist, 'api', 'books.json'), JSON.stringify(summaries), 'utf8')
   const fullIndexJson = JSON.stringify(fullIndex)
   const liteIndexJson = JSON.stringify(liteIndex)
-  fs.writeFileSync(path.join(dist, 'api', 'search-index.json'), fullIndexJson, 'utf8')
-  fs.writeFileSync(path.join(dist, 'api', 'search-index-lite.json'), liteIndexJson, 'utf8')
+  // 只输出分片索引与清单，不再重复输出完整单体索引文件（节省大量仓库与 Pages 空间）
   const searchVersion = createHash('sha256')
     .update(fullIndexJson)
     .update(liteIndexJson)
@@ -307,7 +298,6 @@ async function main() {
     searchManifestUrl: '/api/search-manifest.json',
     coversBase: '/assets/images/books',
     contentBase: '/content/books',
-    sourceBundleBase: '/api/books',
     downloadsBase: '/downloads',
     bookCount: books.length,
     chapterCount,
@@ -351,7 +341,7 @@ async function main() {
       <a href="/site.json">site.json</a>
       <a href="/api/books.json">api/books.json</a>
       <a href="/resources.json">resources.json</a>
-      <a href="/api/search-index-lite.json">搜索索引</a>
+      <a href="/api/search-manifest.json">搜索索引清单</a>
     </div>
     <ul>
 ${bookLinks}
@@ -363,10 +353,8 @@ ${bookLinks}
   fs.writeFileSync(path.join(dist, 'index.html'), html, 'utf8')
   fs.writeFileSync(path.join(dist, '404.html'), html.replace('<meta name="robots" content="noindex">', '<meta name="robots" content="noindex">\n  <base href="/">'), 'utf8')
 
-  const fullSize = fs.statSync(path.join(dist, 'api', 'search-index.json')).size
-  const liteSize = fs.statSync(path.join(dist, 'api', 'search-index-lite.json')).size
   console.log(`[bres build] ${books.length} books, ${chapterCount} chapters`)
-  console.log(`[bres build] search-index ${(fullSize / 1048576).toFixed(2)} MB, lite ${(liteSize / 1048576).toFixed(2)} MB`)
+  console.log(`[bres build] search index full=${(searchManifest.full.bytes / 1048576).toFixed(2)} MB, lite=${(searchManifest.lite.bytes / 1048576).toFixed(2)} MB`)
   console.log(`[bres build] search shards: full=${searchManifest.full.shards.length}, lite=${searchManifest.lite.shards.length}`)
   console.log(`[bres build] dist ready: ${dist}`)
 }
