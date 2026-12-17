@@ -284,14 +284,17 @@ async function main() {
   }
   fs.writeFileSync(path.join(dist, 'api', 'search-manifest.json'), JSON.stringify(searchManifest), 'utf8')
 
-  const siteId = process.env.RESOURCE_SITE_ID || 'bres'
-  const baseUrl = (process.env.RESOURCE_SITE_URL || 'https://bres.eit.cc').replace(/\/+$/, '')
+  const cnameFile = path.join(root, 'CNAME')
+  const cname = fs.existsSync(cnameFile) ? fs.readFileSync(cnameFile, 'utf8').trim() : ''
+  const siteHost = cname || 'bres.eit.cc'
+  const siteId = process.env.RESOURCE_SITE_ID || siteHost.split('.')[0]
+  const baseUrl = (process.env.RESOURCE_SITE_URL || `https://${siteHost}`).replace(/\/+$/, '')
   const chapterCount = books.reduce((sum, book) => sum + book.chapters.length, 0)
   const siteMeta = {
     schemaVersion: 1,
     contract: 'book-resource-site/v1',
     id: siteId,
-    name: 'bres.eit.cc 资源站',
+    name: `${siteHost} 资源站`,
     baseUrl,
     bookSite: resources.site?.url || 'https://book.eit.cc',
     description: 'book.eit.cc 的静态资源与书籍数据资源站',
